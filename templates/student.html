@@ -35,7 +35,7 @@
         display: inline-flex;
         align-items: center;
         gap: 0.5rem;
-        background: rgba(79,70,229,0.08);
+        background: rgba(13, 148, 136, 0.1);
         color: var(--primary);
         padding: 0.4rem 1rem;
         border-radius: 30px;
@@ -46,18 +46,18 @@
         margin-bottom: 1.25rem;
     }
     .subject-entry {
-        background: rgba(255,255,255,0.55);
+        background: var(--glass-bg);
         border: 1.5px solid var(--glass-border);
         border-radius: 18px;
         padding: 1.5rem;
         margin-bottom: 1.25rem;
-        transition: all 0.25s ease;
+        transition: border-color 0.25s ease, box-shadow 0.25s ease;
         position: relative;
         overflow: hidden;
     }
     .subject-entry:hover {
-        border-color: rgba(79,70,229,0.3);
-        box-shadow: 0 6px 24px rgba(79,70,229,0.08);
+        border-color: var(--primary);
+        box-shadow: var(--shadow-md);
     }
     .subject-entry::before {
         content: '';
@@ -100,8 +100,8 @@
 
     /* Live CGPA estimator */
     .live-estimator {
-        background: rgba(79,70,229,0.06);
-        border: 1.5px solid rgba(79,70,229,0.15);
+        background: rgba(13, 148, 136, 0.08);
+        border: 1.5px solid rgba(13, 148, 136, 0.22);
         border-radius: 14px;
         padding: 1rem 1.5rem;
         margin-bottom: 1.5rem;
@@ -111,7 +111,17 @@
         gap: 1rem;
     }
     .live-estimator .label { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
-    .live-estimator .value { font-size: 1.8rem; font-weight: 800; color: var(--primary); }
+    .live-estimator .value { font-size: 1.9rem; font-weight: 800; color: var(--primary); font-variant-numeric: tabular-nums; }
+    .subj-live-pct {
+        font-size: 0.78rem;
+        font-weight: 700;
+        padding: 0.25rem 0.65rem;
+        border-radius: 999px;
+        background: rgba(13, 148, 136, 0.1);
+        color: var(--primary);
+        margin-right: 0.45rem;
+        font-variant-numeric: tabular-nums;
+    }
 </style>
 {% endblock %}
 
@@ -120,6 +130,11 @@
     <div class="student-hero">
         <h1>Calculate Your SGPA</h1>
         <p style="color: var(--text-muted); font-size: 1.05rem;">Select your class, enter marks, and get instant grade results.</p>
+        <div style="margin-top: 1rem;">
+            <a href="{{ url_for('view_result') }}" class="btn btn-secondary btn-sm">
+                <i class="fas fa-chart-line"></i> View Saved Results &amp; CGPA
+            </a>
+        </div>
     </div>
 
     <div class="class-selector-card">
@@ -129,8 +144,8 @@
             <!-- Step 1: Class Selection -->
             <div class="step-badge"><i class="fas fa-layer-group"></i> Step 1 — Select Your Class</div>
             <div class="form-group" style="margin-bottom: {% if subjects %}0{% else %}1.5rem{% endif %};">
-                <label>Your Class Preset</label>
-                <select name="preset_id" class="form-control" required {% if subjects %}disabled style="pointer-events: none; opacity: 0.7;"{% endif %}>
+                <label for="preset_id">Your Class Preset</label>
+                <select id="preset_id" name="preset_id" class="form-control" required {% if subjects %}disabled style="pointer-events: none; opacity: 0.7;"{% endif %}>
                     <option value="" disabled {% if not selected_preset %}selected{% endif %}>— Select Class —</option>
                     {% for preset in presets %}
                     <option value="{{ preset[0] }}" {% if selected_preset and selected_preset[0]==preset[0] %}selected{% endif %}>
@@ -171,7 +186,7 @@
 
             <div style="display: flex; flex-direction: column; gap: 0.25rem;">
                 {% for subject in subjects %}
-                <div class="subject-entry">
+                <div class="subject-entry" data-credits="{{ subject[4] }}">
                     <div class="subject-header">
                         <div>
                             <div class="subject-name">{{ subject[2] }}</div>
@@ -179,15 +194,18 @@
                             <div style="font-size: 0.8rem; color: var(--text-dim); margin-top: 0.15rem;">{{ subject[3] }}</div>
                             {% endif %}
                         </div>
-                        <span class="credit-badge">{{ subject[4] }} Cr</span>
+                        <div style="display: flex; align-items: center;">
+                            <span class="subj-live-pct">—</span>
+                            <span class="credit-badge">{{ subject[4] }} Cr</span>
+                        </div>
                     </div>
                     <input type="hidden" name="subjects" value="{{ subject[0] }}">
                     <div class="marks-grid">
                         {% for comp in subject_components[subject[0]] %}
                         <div class="form-group" style="margin-bottom: 0;">
-                            <label>{{ comp[2] }} <span style="color: var(--text-dim);">(/ {{ comp[3] }})</span></label>
-                            <input type="number" step="0.01" name="marks_{{ comp[0] }}" placeholder="Enter marks"
-                                class="form-control" min="0" max="{{ comp[3] }}"
+                            <label for="marks_{{ comp[0] }}">{{ comp[2] }} <span style="color: var(--text-dim);">(/ {{ comp[3] }})</span></label>
+                            <input id="marks_{{ comp[0] }}" type="number" step="0.01" name="marks_{{ comp[0] }}" placeholder="Enter marks"
+                                class="form-control" min="0" max="{{ comp[3] }}" data-max="{{ comp[3] }}"
                                 oninput="validity.valid||(value=''); estimateLive();"
                                 onkeypress="return (event.charCode !=8 && event.charCode ==0 || (event.charCode >= 48 && event.charCode <= 57) || event.charCode == 46)"
                                 value="{{ marks_map[comp[0]] if marks_map and comp[0] in marks_map else '' }}">
@@ -214,16 +232,57 @@
 
 <script>
 function estimateLive() {
-    // Basic client-side "estimation" - just shows engagement, real calc on server
-    const inputs = document.querySelectorAll('.subject-entry input[type="number"]');
-    let filled = 0;
-    inputs.forEach(i => { if (i.value) filled++; });
-    const total = inputs.length;
-    if (filled > 0 && total > 0) {
-        document.getElementById('liveGPA').innerText = '...';
-    } else {
-        document.getElementById('liveGPA').innerText = '—';
+    const entries = document.querySelectorAll('.subject-entry');
+    let totalWeightedPoints = 0;
+    let totalCredits = 0;
+    let anyFilled = false;
+
+    const getGradePoint = (pct) => {
+        if (pct >= 90) return 10;
+        if (pct >= 80) return 9;
+        if (pct >= 70) return 8;
+        if (pct >= 60) return 7;
+        if (pct >= 50) return 6;
+        if (pct >= 40) return 5;
+        return 0;
+    };
+
+    entries.forEach((entry) => {
+        const credits = parseFloat(entry.dataset.credits || '0');
+        const inputs = entry.querySelectorAll('input[type="number"]');
+        let obt = 0;
+        let max = 0;
+        let subjFilled = false;
+
+        inputs.forEach((inp) => {
+            const m = parseFloat(inp.dataset.max || inp.max || '0');
+            max += m;
+            if (inp.value !== '') {
+                obt += parseFloat(inp.value) || 0;
+                subjFilled = true;
+                anyFilled = true;
+            }
+        });
+
+        const pctBadge = entry.querySelector('.subj-live-pct');
+        if (subjFilled && max > 0) {
+            const pct = (obt / max) * 100;
+            const gp = getGradePoint(pct);
+            if (pctBadge) pctBadge.textContent = pct.toFixed(1) + '%';
+            totalWeightedPoints += gp * credits;
+            totalCredits += credits;
+        } else if (pctBadge) {
+            pctBadge.textContent = '—';
+        }
+    });
+
+    const out = document.getElementById('liveGPA');
+    if (out) {
+        out.textContent = (anyFilled && totalCredits > 0)
+            ? (totalWeightedPoints / totalCredits).toFixed(2)
+            : '—';
     }
 }
+document.addEventListener('DOMContentLoaded', estimateLive);
 </script>
 {% endblock %}

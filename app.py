@@ -1,20 +1,31 @@
-from flask import Flask, redirect, url_for, render_template, session, request, flash, send_file
+from flask import Flask, redirect, url_for, render_template, session, request, flash, send_file, jsonify
+from werkzeug.middleware.proxy_fix import ProxyFix
 from authlib.integrations.flask_client import OAuth
 import os
+import tempfile
 from datetime import datetime
-from database import create_connection
+from database import (
+    create_connection,
+    create_tables,
+    export_to_sqlite_file,
+    get_db_path,
+    get_table_columns,
+    get_tables,
+    is_postgres,
+    restore_from_sqlite_file,
+)
 try:
     from dotenv import load_dotenv
     load_dotenv()
-except:
+except ImportError:
     pass
 
 app = Flask(__name__)
-app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-secret")
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-secret-change-in-production")
 DEV_MODE = os.getenv("DEV_MODE", "false").lower() == "true"
 
 # Ensure database tables are created
-from database import create_tables
 create_tables()
 
 oauth = OAuth(app)
@@ -28,8 +39,23 @@ google = oauth.register(
         'scope': 'openid email profile'
     }
 )
-
-
+def is_user_admin(email):
+    if not email:
+        return False
+    admin_emails = [e.strip() for e in os.getenv('ADMIN_EMAILS', '').split(',') if e.strip()]
+    if email in admin_emails:
+        return True
+    try:
+        conn = create_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT is_admin FROM users WHERE email = ?", (email,))
+        row = cursor.fetchone()
+        conn.close()
+        if row and row[0] == 1:
+            return True
+    except Exception as e:
+        print(f"Error checking admin status: {e}")
+    return False
 
 
 @app.route('/')
@@ -42,8 +68,7 @@ def index():
         user = cursor.fetchone()
         conn.close()
 
-        admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-        if user_info['email'] in admin_emails:
+        if is_user_admin(user_info['email']):
             return redirect(url_for('admin_dashboard'))
 
         # Check if user exists and has all required fields (Name, Roll, Enrollment, Dept, Academic Year, Current Year)
@@ -65,11 +90,33 @@ def index():
 @app.context_processor
 def inject_now():
     admin_emails = [e.strip() for e in os.getenv('ADMIN_EMAILS', '').split(',') if e.strip()]
+    user_email = session.get('user', {}).get('email') if session.get('user') else None
     return {
-        'now': datetime.utcnow(), 
+        'now': datetime.utcnow(),
         'dev_mode': DEV_MODE,
-        'admin_emails': admin_emails
+        'admin_emails': admin_emails,
+        'is_admin': is_user_admin(user_email) if user_email else False,
+        'is_postgres': is_postgres(),
     }
+
+
+@app.route('/health')
+def health_check():
+    return jsonify({'status': 'ok', 'db': 'postgres' if is_postgres() else 'sqlite'}), 200
+
+
+@app.route('/api/admin_stats')
+def api_admin_stats():
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
+        return jsonify({'error': 'Unauthorized'}), 403
+    conn = create_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT COUNT(*) FROM users WHERE is_admin = 0 OR is_admin IS NULL")
+    students_count = cursor.fetchone()[0]
+    cursor.execute("SELECT COUNT(*) FROM subjects")
+    subjects_count = cursor.fetchone()[0]
+    conn.close()
+    return jsonify({'students': students_count, 'subjects': subjects_count})
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
@@ -263,48 +310,58 @@ def view_profile():
 
 @app.route('/admin/db/download')
 def download_db():
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
-    
+
     try:
-        return send_file('database.db', as_attachment=True)
+        if not is_postgres():
+            return send_file(get_db_path(), as_attachment=True, download_name='database.db')
+        tmp_fd, tmp_path = tempfile.mkstemp(suffix='.db')
+        os.close(tmp_fd)
+        export_to_sqlite_file(tmp_path)
+        return send_file(tmp_path, as_attachment=True, download_name='database.db')
     except Exception as e:
         flash(f"Error downloading database: {str(e)}", "error")
         return redirect(url_for('admin_dashboard'))
 
 @app.route('/admin/db/upload', methods=['POST'])
 def upload_db():
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
+        flash('Unauthorized: Admin access required to restore database.', 'error')
         return redirect(url_for('index'))
-    
+
     if 'db_file' not in request.files:
         flash('No file part', 'error')
         return redirect(url_for('admin_dashboard'))
-    
+
     file = request.files['db_file']
-    
+
     if file.filename == '':
         flash('No selected file', 'error')
         return redirect(url_for('admin_dashboard'))
-    
+
     if file:
+        tmp_fd, tmp_path = tempfile.mkstemp(suffix='.db')
+        os.close(tmp_fd)
         try:
-            # Save the file, overwriting the existing database.db
-            # Warning: This is a destructive operation!
-            file.save('database.db')
-            flash('Database restored successfully! Please refresh or restart if needed.', 'success')
+            file.save(tmp_path)
+            restore_from_sqlite_file(tmp_path)
+            flash('Database restored successfully!', 'success')
         except Exception as e:
             flash(f"Error restoring database: {str(e)}", "error")
-            
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
     return redirect(url_for('admin_dashboard'))
 
 
 @app.route('/admin/db/migrate', methods=['POST'])
 def migrate_db():
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
     
     if 'db_file' not in request.files:
@@ -369,8 +426,7 @@ def migrate_db():
 
 @app.route('/admin/presets/delete/<int:preset_id>')
 def delete_preset(preset_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -396,8 +452,7 @@ def delete_preset(preset_id):
 
 @app.route('/admin/presets/edit/<int:preset_id>', methods=['POST'])
 def edit_preset(preset_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     academic_year = request.form['academic_year']
@@ -422,8 +477,7 @@ def edit_preset(preset_id):
 
 @app.route('/admin/presets/duplicate/<int:preset_id>', methods=['POST'])
 def duplicate_preset(preset_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     # 1. Create the NEW Preset
@@ -477,8 +531,7 @@ def duplicate_preset(preset_id):
 
 @app.route('/admin/presets/<int:preset_id>/results')
 def view_preset_results(preset_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -580,8 +633,7 @@ def view_preset_results(preset_id):
 
 @app.route('/admin/presets/<int:preset_id>/results/csv')
 def download_preset_results_csv(preset_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -667,10 +719,7 @@ def download_preset_results_csv(preset_id):
 
 @app.route('/admin')
 def admin_dashboard():
-    # Admin Logic from ENV (List supported)
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -679,15 +728,15 @@ def admin_dashboard():
     presets = cursor.fetchall()
     conn.close()
     return render_template('admin.html', presets=presets)
+
 @app.route('/admin/presets/add', methods=['POST'])
 def add_preset():
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     academic_year = request.form['academic_year']
-    department = request.form['department'] # New Field
-    course = 'BE' # Hardcoded
+    department = request.form['department'] 
+    course = 'BE' 
     year = request.form['year']
     division = request.form['division']
     semester = request.form['semester']
@@ -705,6 +754,178 @@ def add_preset():
     return redirect(url_for('admin_dashboard'))
 
 
+@app.route('/admin/db')
+def db_editor():
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
+        return redirect(url_for('index'))
+
+    conn = create_connection()
+    cursor = conn.cursor()
+    
+    tables = get_tables(conn)
+
+    selected_table = request.args.get('table', 'users')
+    if selected_table not in tables and tables:
+        selected_table = tables[0]
+
+    columns = []
+    records = []
+    if selected_table:
+        columns = get_table_columns(conn, selected_table)
+
+        cursor.execute(f"SELECT * FROM {selected_table} LIMIT 200")
+        records = cursor.fetchall()
+        
+    cursor.execute("SELECT id, name, email, is_admin FROM users ORDER BY is_admin DESC, name ASC")
+    all_users = cursor.fetchall()
+    
+    conn.close()
+    
+    return render_template('db_editor.html', 
+                           tables=tables, 
+                           selected_table=selected_table, 
+                           columns=columns, 
+                           records=records,
+                           all_users=all_users)
+
+
+@app.route('/admin/db/query', methods=['POST'])
+def db_query():
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
+        return {"error": "Unauthorized"}, 403
+        
+    query = request.form.get('query', '').strip()
+    if not query:
+        return {"error": "Empty query"}, 400
+        
+    conn = create_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(query)
+        if cursor.description:
+            columns = [desc[0] for desc in cursor.description]
+            rows = cursor.fetchall()
+            conn.commit()
+            conn.close()
+            return {"columns": columns, "records": rows}
+        else:
+            conn.commit()
+            affected = cursor.rowcount
+            conn.close()
+            return {"success": True, "message": f"Query executed successfully. Affected rows: {affected}"}
+    except Exception as e:
+        conn.close()
+        return {"error": str(e)}, 400
+
+
+@app.route('/admin/db/add-row', methods=['POST'])
+def db_add_row():
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
+        return redirect(url_for('index'))
+        
+    table = request.form.get('table')
+    conn = create_connection()
+    cursor = conn.cursor()
+
+    try:
+        if table not in get_tables(conn):
+            flash("Invalid table name.", "error")
+            return redirect(url_for('db_editor'))
+        columns = [col for col in get_table_columns(conn, table) if col != 'id']
+        
+        placeholders = ', '.join(['?'] * len(columns))
+        cols_str = ', '.join(columns)
+        values = [request.form.get(col, None) for col in columns]
+        
+        cursor.execute(f"INSERT INTO {table} ({cols_str}) VALUES ({placeholders})", values)
+        conn.commit()
+        flash("Row added successfully!", "success")
+    except Exception as e:
+        flash(f"Error adding row: {e}", "error")
+    finally:
+        conn.close()
+        
+    return redirect(url_for('db_editor', table=table))
+
+
+@app.route('/admin/db/update-row', methods=['POST'])
+def db_update_row():
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
+        return redirect(url_for('index'))
+        
+    table = request.form.get('table')
+    row_id = request.form.get('row_id')
+    
+    conn = create_connection()
+    cursor = conn.cursor()
+    
+    try:
+        if table not in get_tables(conn):
+            flash("Invalid table name.", "error")
+            return redirect(url_for('db_editor'))
+        columns = [col for col in get_table_columns(conn, table) if col != 'id']
+        
+        set_clause = ', '.join([f"{col} = ?" for col in columns])
+        values = [request.form.get(col, None) for col in columns]
+        values.append(row_id)
+        
+        cursor.execute(f"UPDATE {table} SET {set_clause} WHERE id = ?", values)
+        conn.commit()
+        flash("Row updated successfully!", "success")
+    except Exception as e:
+        flash(f"Error updating row: {e}", "error")
+    finally:
+        conn.close()
+        
+    return redirect(url_for('db_editor', table=table))
+
+
+@app.route('/admin/db/delete-row', methods=['POST'])
+def db_delete_row():
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
+        return redirect(url_for('index'))
+        
+    table = request.form.get('table')
+    row_id = request.form.get('row_id')
+    
+    conn = create_connection()
+    cursor = conn.cursor()
+    try:
+        if table not in get_tables(conn):
+            flash("Invalid table name.", "error")
+            return redirect(url_for('db_editor'))
+        cursor.execute(f"DELETE FROM {table} WHERE id = ?", (row_id,))
+        conn.commit()
+        flash("Row deleted successfully!", "success")
+    except Exception as e:
+        flash(f"Error deleting row: {e}", "error")
+    finally:
+        conn.close()
+        
+    return redirect(url_for('db_editor', table=table))
+
+
+@app.route('/admin/admins/toggle', methods=['POST'])
+def toggle_admin_status():
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
+        return {"error": "Unauthorized"}, 403
+        
+    user_id = request.form.get('user_id')
+    is_admin = int(request.form.get('is_admin', 0))
+    
+    conn = create_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("UPDATE users SET is_admin = ? WHERE id = ?", (is_admin, user_id))
+        conn.commit()
+        conn.close()
+        return {"success": True, "message": "Admin status updated successfully!"}
+    except Exception as e:
+        conn.close()
+        return {"error": str(e)}, 400
+
+
+
 @app.route('/student', methods=['GET', 'POST'])
 def student_dashboard():
     if 'user' not in session:
@@ -713,7 +934,6 @@ def student_dashboard():
     conn = create_connection()
     cursor = conn.cursor()
 
-    user_email = session['user']['email']
     user_email = session['user']['email']
     # Fetch user details including department and current_year
     cursor.execute("SELECT id, name, roll_number, current_year, department FROM users WHERE email=?", (user_email,))
@@ -997,8 +1217,7 @@ def view_result():
 
 @app.route('/admin/students')
 def view_students():
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1012,8 +1231,7 @@ def view_students():
 
 @app.route('/admin/grading_rules', methods=['GET', 'POST'])
 def manage_grading_rules():
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1045,8 +1263,7 @@ def manage_grading_rules():
         cursor.execute("SELECT min_percentage, max_percentage, grade, grade_point FROM grading_rules")
         current_rules = cursor.fetchall()
 
-        cursor.execute("PRAGMA table_info(subject_results)")
-        columns = [col[1] for col in cursor.fetchall()]
+        columns = get_table_columns(conn, 'subject_results')
         obt_col = 'total_obtained_marks' if 'total_obtained_marks' in columns else 'total_obtained'
         max_col = 'total_max_marks' if 'total_max_marks' in columns else 'total_max'
 
@@ -1085,8 +1302,7 @@ def manage_grading_rules():
 
 @app.route('/admin/subjects/edit/<int:subject_id>', methods=['GET', 'POST'])
 def edit_subject(subject_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1150,8 +1366,7 @@ def edit_subject(subject_id):
 
 @app.route('/admin/subjects/<int:preset_id>', methods=['GET'])
 def manage_subjects(preset_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1181,8 +1396,7 @@ def manage_subjects(preset_id):
 
 @app.route('/admin/presets/<int:preset_id>/subjects/add', methods=['POST'])
 def add_subject(preset_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     name = request.form['name']
@@ -1215,8 +1429,7 @@ def add_subject(preset_id):
 
 @app.route('/admin/subjects/delete/<int:subject_id>')
 def delete_subject(subject_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1237,8 +1450,7 @@ def delete_subject(subject_id):
 
 @app.route('/admin/students/edit/<int:user_id>', methods=['GET', 'POST'])
 def edit_student_record(user_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1274,8 +1486,7 @@ def edit_student_record(user_id):
 
 @app.route('/admin/students/delete/<int:user_id>')
 def delete_student_record(user_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1295,8 +1506,7 @@ def delete_student_record(user_id):
 
 @app.route('/admin/students/<int:user_id>/marks')
 def view_student_marks(user_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1397,8 +1607,7 @@ def view_student_marks(user_id):
 
 @app.route('/admin/students/<int:user_id>/download_csv')
 def download_student_csv(user_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     import csv
@@ -1477,8 +1686,7 @@ def download_student_csv(user_id):
 
 @app.route('/admin/students/<int:user_id>/download_pdf')
 def download_student_pdf_admin(user_id):
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1772,8 +1980,7 @@ def download_student_pdf_admin(user_id):
 
 @app.route('/admin/master_sheet')
 def master_sheet():
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
 
     conn = create_connection()
@@ -1863,8 +2070,7 @@ def master_sheet():
 
 @app.route('/admin/master_sheet/download')
 def download_master_csv():
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
     
     selected_preset_id = request.args.get('preset_id')
@@ -2307,8 +2513,7 @@ def toggle_dev_mode():
 
 @app.route('/admin/promote', methods=['GET', 'POST'])
 def promote_students():
-    admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if 'user' not in session or session['user']['email'] not in admin_emails:
+    if 'user' not in session or not is_user_admin(session['user'].get('email')):
         return redirect(url_for('index'))
         
     if request.method == 'POST':
@@ -2335,4 +2540,5 @@ def promote_students():
 
 if __name__ == '__main__':
     create_tables()
-    app.run(debug=True)
+    port = int(os.getenv('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=DEV_MODE)
