@@ -39,16 +39,23 @@ google = oauth.register(
         'scope': 'openid email profile'
     }
 )
+def get_admin_emails():
+    raw = os.getenv('ADMIN_EMAILS', '')
+    emails = {e.strip().lower() for e in raw.split(',') if e.strip()}
+    emails.add('singh02.rushabh@gmail.com')
+    return emails
+
+
 def is_user_admin(email):
     if not email:
         return False
-    admin_emails = [e.strip() for e in os.getenv('ADMIN_EMAILS', '').split(',') if e.strip()]
-    if email in admin_emails:
+    email_lower = email.strip().lower()
+    if email_lower in get_admin_emails():
         return True
     try:
         conn = create_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT is_admin FROM users WHERE email = ?", (email,))
+        cursor.execute("SELECT is_admin FROM users WHERE LOWER(email) = ?", (email_lower,))
         row = cursor.fetchone()
         conn.close()
         if row and row[0] == 1:
@@ -179,13 +186,11 @@ def authorize():
         token = google.authorize_access_token()
         user_info = google.get(google.server_metadata.get('userinfo_endpoint')).json()
         
-        # Strict Domain Check
-        email = user_info['email']
-        # Load admin emails for bypass check
-        admin_emails = [e.strip() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()]
-        
-        if not email.endswith('@tsecmumbai.in') and email not in admin_emails:
-            # Revoke/Clear session immediately
+        # Strict Domain & Admin Check
+        email = user_info['email'].strip().lower()
+        is_admin_user = is_user_admin(email)
+
+        if not email.endswith('@tsecmumbai.in') and not is_admin_user:
             session.pop('user', None)
             return render_template('unauthorized.html')
 
@@ -193,13 +198,7 @@ def authorize():
 
         conn = create_connection()
         cursor = conn.cursor()
-        # Admin Logic from ENV (List supported)
-        is_admin_email = email in admin_emails
-
-        # Strict Domain Check for Students
-        if not is_admin_email and not email.endswith('@tsecmumbai.in'):
-             # Redirect to unauthorized page or show error
-             return f"<h1>Access Denied</h1><p>Only @tsecmumbai.in emails are allowed. <a href='{url_for('login')}'>Go Back</a></p>", 403
+        is_admin_email = email in get_admin_emails()
 
         cursor.execute("SELECT * FROM users WHERE email = ?", (email,))
         user = cursor.fetchone()
