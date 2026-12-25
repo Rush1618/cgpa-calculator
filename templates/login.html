@@ -13,8 +13,8 @@
         </p>
 
         {% if dev_mode %}
-        <div style="margin-top: 1.25rem;">
-            <a href="{{ url_for('dev_login') }}" class="btn btn-danger" style="width: 100%; padding: 0.95rem 1.25rem;">
+        <div class="login-dev-wrap">
+            <a href="{{ url_for('dev_login') }}" class="btn btn-danger btn-full">
                 <i class="fas fa-user-check"></i> Quick Test Sign In
             </a>
         </div>
@@ -29,7 +29,7 @@
             <span>Sign in with Google</span>
         </a>
 
-        <p style="color: var(--text-dim); font-size: 0.8rem; margin-top: 1.25rem;">
+        <p class="login-domain-note">
             Use your @tsecmumbai.in email address
         </p>
     </div>

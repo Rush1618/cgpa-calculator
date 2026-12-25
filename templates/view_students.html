@@ -65,7 +65,7 @@
                        onkeyup="filterStudents()" style="padding-left: 2.8rem; width: 100%;">
             </div>
             <div style="display: flex; gap: 0.75rem;">
-                <select id="deptFilter" onchange="filterStudents()" style="width: auto; padding: 0.6rem 1.2rem; border-radius: 10px;">
+                <select id="deptFilter" aria-label="Filter by department" title="Filter by department" onchange="filterStudents()" style="width: auto; padding: 0.6rem 1.2rem; border-radius: 10px;">
                     <option value="">All Departments</option>
                     <option value="Computer Engineering">Computer Engineering</option>
                     <option value="AI & ML">AI & ML</option>
@@ -73,7 +73,7 @@
                     <option value="Mechanical Engineering">Mechanical Engineering</option>
                     <option value="Information Technology">Information Technology</option>
                 </select>
-                <select id="yearFilter" onchange="filterStudents()" style="width: auto; padding: 0.6rem 1.2rem; border-radius: 10px;">
+                <select id="yearFilter" aria-label="Filter by year" title="Filter by year" onchange="filterStudents()" style="width: auto; padding: 0.6rem 1.2rem; border-radius: 10px;">
                     <option value="">All Years</option>
                     <option value="FE">FE</option>
                     <option value="SE">SE</option>

@@ -200,34 +200,33 @@ def authorize():
         cursor = conn.cursor()
         is_admin_email = email in get_admin_emails()
 
-        cursor.execute("SELECT * FROM users WHERE email = ?", (email,))
+        cursor.execute("SELECT * FROM users WHERE LOWER(email) = ?", (email,))
         user = cursor.fetchone()
 
         if not user:
             is_admin = 1 if is_admin_email else 0
             cursor.execute(
                 "INSERT INTO users (email, name, is_admin) VALUES (?, ?, ?)",
-                (user_info['email'], user_info.get('name', 'Unknown'), is_admin)
+                (email, user_info.get('name', 'Unknown'), is_admin)
             )
             conn.commit()
         else:
             # Update Admin Status if changed
-            current_is_admin = user[8] # Ensure index is correct based on schema
+            current_is_admin = user[8]
             expected_is_admin = 1 if is_admin_email else 0
-            
+
             if current_is_admin != expected_is_admin:
                 cursor.execute(
-                    "UPDATE users SET is_admin = ? WHERE email = ?",
+                    "UPDATE users SET is_admin = ? WHERE LOWER(email) = ?",
                     (expected_is_admin, email)
                 )
                 conn.commit()
 
         # Name Consistency: Update session with DB name (in case user edited it locally)
-        # Re-fetch name from DB to be sure
-        cursor.execute("SELECT name FROM users WHERE email=?", (user_info['email'],))
-        db_name = cursor.fetchone()[0]
-        if db_name:
-            session['user']['name'] = db_name
+        cursor.execute("SELECT name FROM users WHERE LOWER(email) = ?", (email,))
+        name_row = cursor.fetchone()
+        if name_row and name_row[0]:
+            session['user']['name'] = name_row[0]
             session.modified = True
 
         conn.close()
@@ -380,13 +379,11 @@ def migrate_db():
         os.close(mig_fd)
         try:
             import shutil
-            import sys
 
             file.save(temp_old_db)
 
             # Import migration function
-            sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'migration_tools'))
-            from migrate_database import migrate_database
+            from migration_tools.migrate_database import migrate_database
 
             # Run migration
             success = migrate_database(temp_old_db, temp_migrated_db)

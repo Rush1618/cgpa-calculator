@@ -498,7 +498,6 @@ textarea:focus {
 .table-responsive {
     width: 100%;
     overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -749,4 +748,40 @@ footer {
         background: #ffffff !important;
         color: #000000 !important;
     }
+}
+
+/* Helper utilities for clean templates */
+.btn-full {
+    width: 100%;
+    height: 44px;
+}
+
+.login-dev-wrap {
+    margin-top: 20px;
+}
+
+.login-domain-note {
+    color: var(--text-muted);
+    font-size: 13px;
+    margin-top: 20px;
+}
+
+.flash-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.flash-close {
+    background: none;
+    border: none;
+    cursor: pointer;
+    color: inherit;
+    opacity: 0.7;
+    padding: 0 0 0 10px;
+    font-size: 1.1em;
+}
+
+.flash-close:hover {
+    opacity: 1;
 }

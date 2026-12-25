@@ -54,7 +54,7 @@
     <!-- Navigation -->
     <nav class="glass-nav">
         <div class="nav-brand-row">
-            <a href="{{ url_for('index') }}" class="logo" style="text-decoration: none;">
+            <a href="{{ url_for('index') }}" class="logo">
                 {% if dev_mode %}
                 <span class="dev-pill" onclick="event.preventDefault(); window.location.href='{{ url_for('dev_login') }}'">DEV</span>
                 {% endif %}
@@ -97,7 +97,7 @@
             </a>
             {% endif %}
 
-            <a href="{{ url_for('view_profile') }}" class="user-profile" title="View Profile" style="text-decoration: none;">
+            <a href="{{ url_for('view_profile') }}" class="user-profile" title="View Profile">
                 <img src="{{ session.get('user').picture }}" alt="Profile" id="userProfileImg">
                 <script>
                     document.getElementById('userProfileImg').onerror = function () {
@@ -108,16 +108,13 @@
                 <span>{{ session.get('user').name }}</span>
             </a>
 
-            <button type="button" id="themeToggle" class="icon-btn desktop-only" title="Toggle Theme">
-                <i class="fas fa-moon"></i>
-            </button>
-            <a href="{{ url_for('logout') }}" class="btn-logout" title="Logout"><i class="fas fa-sign-out-alt"></i></a>
+            <a href="{{ url_for('logout') }}" class="btn-logout" title="Logout" aria-label="Logout"><i class="fas fa-sign-out-alt"></i></a>
             {% else %}
-            <button type="button" id="themeToggle" class="icon-btn desktop-only" title="Toggle Theme">
-                <i class="fas fa-moon"></i>
-            </button>
             <a href="{{ url_for('login') }}" class="btn-login">Login</a>
             {% endif %}
+            <button type="button" id="themeToggle" class="icon-btn desktop-only" title="Toggle Theme" aria-label="Toggle Theme">
+                <i class="fas fa-moon"></i>
+            </button>
         </div>
     </nav>
 
@@ -128,13 +125,12 @@
         <div class="flash-messages">
             {% for category, message in messages %}
             <div class="flash-card {{ category }}">
-                <div style="display: flex; align-items: center; gap: 10px;">
+                <div class="flash-row">
                     <i
                         class="fas {% if category=='success' %}fa-check-circle{% elif category=='error' %}fa-exclamation-circle{% else %}fa-info-circle{% endif %}"></i>
                     <span>{{ message }}</span>
                 </div>
-                <button onclick="this.parentElement.remove()"
-                    style="background: none; border: none; cursor: pointer; color: inherit; opacity: 0.7; padding: 0 0 0 10px; font-size: 1.1em;">
+                <button type="button" class="flash-close" title="Dismiss" aria-label="Dismiss" onclick="this.parentElement.remove()">
                     <i class="fas fa-times"></i>
                 </button>
             </div>

@@ -117,10 +117,8 @@
         display: none;
         position: fixed; inset: 0;
         background: rgba(15, 23, 42, 0.45);
-        backdrop-filter: blur(10px);
         z-index: 1000;
         place-items: center;
-        display: none;
     }
     .modal-overlay.active { display: grid; }
     .modal-box {
@@ -237,14 +235,14 @@
     <div class="search-bar">
         <span style="color: var(--text-muted); font-size: 1rem;"><i class="fas fa-search"></i></span>
         <input type="text" class="search-input" id="presetSearch" placeholder="Search presets by dept, year, semester, division…" oninput="filterPresets()">
-        <select id="yearFilter" onchange="filterPresets()" style="min-width: 100px;">
+        <select id="yearFilter" aria-label="Filter by year" title="Filter by year" onchange="filterPresets()" style="min-width: 100px;">
             <option value="">All Years</option>
             <option value="FE">FE</option>
             <option value="SE">SE</option>
             <option value="TE">TE</option>
             <option value="BE">BE</option>
         </select>
-        <select id="semFilter" onchange="filterPresets()" style="min-width: 120px;">
+        <select id="semFilter" aria-label="Filter by semester" title="Filter by semester" onchange="filterPresets()" style="min-width: 120px;">
             <option value="">All Semesters</option>
             <option value="1">Sem 1</option>
             <option value="2">Sem 2</option>
@@ -296,6 +294,7 @@
                         <i class="fas fa-edit"></i> Edit
                     </button>
                     <a href="{{ url_for('delete_preset', preset_id=preset[0]) }}" class="btn btn-danger"
+                        title="Delete preset" aria-label="Delete preset"
                         style="padding: 0.6rem 0.85rem; font-size: 0.8rem;"
                         onclick="return confirm('Delete this preset? All subjects and marks will be permanently removed.')">
                         <i class="fas fa-trash"></i>
