@@ -7,32 +7,31 @@
             <i class="fas fa-graduation-cap"></i>
         </div>
 
-        <h1 class="login-title">Welcome to CGPA<span>Pro</span></h1>
+        <h1 class="login-title">Check your grades in seconds</h1>
         <p class="login-subtitle">
-            Track semester marks, calculate SGPA &amp; CGPA, and download official transcripts.
+            Sign in with your college Google account to enter your marks and see your SGPA &amp; CGPA.
         </p>
-
-        <div class="login-domain-pill">
-            <i class="fas fa-shield-alt"></i>
-            <span>TSEC Mumbai (<code>@tsecmumbai.in</code>) &amp; Admins</span>
-        </div>
 
         {% if dev_mode %}
         <div style="margin-top: 1.25rem;">
             <a href="{{ url_for('dev_login') }}" class="btn btn-danger" style="width: 100%; padding: 0.95rem 1.25rem;">
-                <i class="fas fa-bug"></i> Developer Login Bypass
+                <i class="fas fa-user-check"></i> Quick Test Sign In
             </a>
         </div>
 
         <div class="login-divider">
-            <span>OR</span>
+            <span>or</span>
         </div>
         {% endif %}
 
         <a href="{{ url_for('google_login') }}" class="google-signin-btn">
             <img src="https://www.svgrepo.com/show/475656/google-color.svg" alt="Google" width="22" height="22">
-            <span>Continue with Google</span>
+            <span>Sign in with Google</span>
         </a>
+
+        <p style="color: var(--text-dim); font-size: 0.8rem; margin-top: 1.25rem;">
+            Use your @tsecmumbai.in email address
+        </p>
     </div>
 </div>
 {% endblock %}

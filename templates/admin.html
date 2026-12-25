@@ -10,38 +10,31 @@
         gap: 1.5rem;
     }
     .preset-card {
-        background: var(--glass-bg);
-        backdrop-filter: blur(16px);
+        background: var(--bg-card);
         border: 1px solid var(--glass-border);
-        border-radius: 20px;
-        padding: 1.75rem;
+        border-radius: 12px;
+        padding: 20px;
         position: relative;
         overflow: hidden;
-        transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: border-color 150ms var(--ease);
         display: flex;
         flex-direction: column;
-        gap: 1rem;
+        gap: 12px;
     }
     .preset-card::before {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(135deg, rgba(13, 148, 136, 0.05) 0%, transparent 60%);
-        opacity: 0;
-        transition: opacity 0.3s;
+        display: none;
     }
-    .preset-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); border-color: var(--primary); }
-    .preset-card:hover::before { opacity: 1; }
+    .preset-card:hover { border-color: var(--text-muted); }
     .preset-tag {
         position: absolute;
-        top: 0; right: 0;
-        padding: 0.4rem 1rem;
-        background: linear-gradient(135deg, var(--primary), var(--secondary));
-        color: white;
-        font-size: 0.75rem;
-        font-weight: 700;
-        border-radius: 0 20px 0 14px;
-        letter-spacing: 0.05em;
+        top: 12px; right: 12px;
+        padding: 4px 10px;
+        background: var(--bg-raised);
+        border: 1px solid var(--glass-border);
+        color: var(--text-light);
+        font-size: 12px;
+        font-weight: 500;
+        border-radius: 6px;
     }
     .preset-info-row {
         display: flex;
@@ -176,13 +169,9 @@
     <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 2rem; flex-wrap: wrap; gap: 1rem;">
         <div>
             <h1 style="margin: 0; text-align: left; background: none; -webkit-background-clip: unset; background-clip: unset; color: var(--text-main); font-size: 2.2rem;">
-                <i class="fas fa-tachometer-alt" style="color: var(--primary);"></i> Admin Dashboard
+                <i class="fas fa-graduation-cap" style="color: var(--primary);"></i> Manage Classes &amp; Results
             </h1>
-            <p style="color: var(--text-muted); margin: 0.3rem 0 0;">Manage class presets, subjects, and academic results.</p>
-            <div style="margin-top: 0.65rem; display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.85rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; {% if is_postgres %}background: rgba(16,185,129,0.12); color: var(--success); border: 1px solid rgba(16,185,129,0.25);{% else %}background: rgba(245,158,11,0.12); color: var(--warning); border: 1px solid rgba(245,158,11,0.25);{% endif %}">
-                <i class="fas fa-database"></i>
-                {% if is_postgres %}PostgreSQL Persistent Storage Active{% else %}SQLite Local Storage (Set DATABASE_URL on Render for persistence){% endif %}
-            </div>
+            <p style="color: var(--text-muted); margin: 0.3rem 0 0;">Set up classes, subjects, grading scales, and student records.</p>
         </div>
         <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
             <a href="{{ url_for('db_editor') }}" class="btn btn-primary" style="background: linear-gradient(135deg, var(--primary), var(--secondary));">
