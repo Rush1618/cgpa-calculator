@@ -374,52 +374,47 @@ def migrate_db():
         return redirect(url_for('admin_dashboard'))
     
     if file:
+        old_fd, temp_old_db = tempfile.mkstemp(suffix='.db')
+        os.close(old_fd)
+        mig_fd, temp_migrated_db = tempfile.mkstemp(suffix='.db')
+        os.close(mig_fd)
         try:
-            import os
+            import shutil
             import sys
-            
-            # Save uploaded file temporarily
-            temp_old_db = 'temp_old_backup.db'
+
             file.save(temp_old_db)
-            
+
             # Import migration function
             sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'migration_tools'))
             from migrate_database import migrate_database
-            
+
             # Run migration
-            temp_migrated_db = 'temp_migrated.db'
             success = migrate_database(temp_old_db, temp_migrated_db)
-            
+
             if success:
-                # Backup current database
-                import shutil
-                from datetime import datetime
-                backup_name = f'backup_before_migration_{datetime.now().strftime("%Y%m%d_%H%M%S")}.db'
-                if os.path.exists('database.db'):
-                    shutil.copy('database.db', backup_name)
-                
-                # Replace with migrated database
-                shutil.move(temp_migrated_db, 'database.db')
-                
-                # Cleanup
-                if os.path.exists(temp_old_db):
-                    os.remove(temp_old_db)
-                
-                flash(f'Database migrated successfully! Old database backed up as {backup_name}', 'success')
+                if not is_postgres() and not os.getenv('VERCEL'):
+                    db_path = get_db_path()
+                    if os.path.exists(db_path):
+                        backup_name = f"{db_path}.pre_migration_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                        shutil.copy2(db_path, backup_name)
+
+                restore_from_sqlite_file(temp_migrated_db)
+                flash('Database migrated and applied successfully!', 'success')
             else:
                 flash('Migration failed. Please check the uploaded file.', 'error')
-                
+
         except Exception as e:
             flash(f"Error during migration: {str(e)}", "error")
             import traceback
             print(traceback.format_exc())
         finally:
-            # Cleanup temp files
-            if os.path.exists('temp_old_backup.db'):
-                os.remove('temp_old_backup.db')
-            if os.path.exists('temp_migrated.db'):
-                os.remove('temp_migrated.db')
-            
+            for p in (temp_old_db, temp_migrated_db):
+                if os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+
     return redirect(url_for('admin_dashboard'))
 
 
